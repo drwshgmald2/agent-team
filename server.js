@@ -1,18 +1,19 @@
 const http = require('http');
-const KEY = process.env.GEMINI_API_KEY;
+const KEY = process.env.OPENROUTER_API_KEY;
 const TOKEN = process.env.APP_TOKEN || '';
-const MODELS = (process.env.MODELS || 'gemini-2.5-flash,gemini-2.0-flash,gemini-2.5-flash-lite').split(',');
+const MODELS = (process.env.MODELS || 'nvidia/nemotron-3.5-lightning:free,google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free,nvidia/nemotron-3-ultra-550b-a55b:free').split(',');
 
 async function gemini(system, prompt, json) {
   let last = '';
   for (const m of MODELS) {
     for (let a = 0; a < 2; a++) {
-      const body = { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }] };
-      if (json) body.generationConfig = { responseMimeType: 'application/json' };
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY }, body: JSON.stringify(body) });
-      const t = await r.text();
-      if (r.ok) { const j = JSON.parse(t); const x = j.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || ''; if (x) return x; last = 'empty'; continue; }
+      const body = { model: m, messages: [{ role: 'system', content: system + (json ? ' Reply with valid JSON only, no markdown fences.' : '') }, { role: 'user', content: prompt }] };
+      let r, t;
+      try {
+        r = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + KEY }, body: JSON.stringify(body) });
+        t = await r.text();
+      } catch (e) { last = String(e); continue; }
+      if (r.ok) { try { const x = JSON.parse(t).choices?.[0]?.message?.content || ''; if (x) return x.replace(/^```(?:json)?\s*|\s*```$/g, json ? '' : '$&'); } catch {} last = 'empty'; continue; }
       last = r.status + ' ' + t.slice(0, 200);
       if (r.status === 429 || r.status >= 500) await new Promise(s => setTimeout(s, 2500)); else break;
     }
